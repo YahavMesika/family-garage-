@@ -59,8 +59,8 @@ const shell = (title, c, inner) => `<div dir="rtl" style="font-family:Arial,sans
 const row = (k, v) => v === '' || v == null ? '' : `<tr><td style="padding:6px 0;color:#5b6675;width:9em;vertical-align:top">${esc(k)}</td><td style="padding:6px 0;font-weight:bold">${v}</td></tr>`;
 async function send(to, subject, html, text) {
   const t = await mailer(); if (!t) return false;
-  try { await t.sendMail({ from: `"המוסך המשפחתי" <${process.env.GMAIL_USER}>`, to: to.join(','), subject, html, text }); console.log(`מייל נשלח: ${subject} → ${to.join(', ')}`); return true; }
-  catch (e) { console.log(`מייל נכשל (${subject}): ${e.message}`); return false; }
+  try { await t.sendMail({ from: `"המוסך המשפחתי" <${process.env.GMAIL_USER}>`, to: to.join(','), subject, html, text }); console.log(`מייל נשלח ל-${to.length} כתובות`); return true; }
+  catch (e) { console.log(`מייל נכשל: ${e.code || ''} ${e.responseCode || ''} ${String(e.message || '').replace(/[^\s@]+@[^\s@]+/g, '***').slice(0, 120)}`); return false; }
 }
 
 /* ---------- 1) מיילים של פרטי טיפול שהתבקשו מהאתר ---------- */
@@ -70,7 +70,7 @@ for (const o of outbox.docs) {
   const c = cars.find(x => x.id === m.carId), r = recs.find(x => x.id === m.recordId);
   if (!c || !r) { await o.ref.delete(); continue; }
   const to = emailsOf(c);
-  if (!to.length) { console.log(`אין מייל לרכב ${carName(c)}`); await o.ref.delete(); await db.doc('records/' + r.id).set({ mailPending: false }, { merge: true }); continue; }
+  if (!to.length) { console.log('בקשת מייל לרכב בלי כתובת: בוטלה'); await o.ref.delete(); await db.doc('records/' + r.id).set({ mailPending: false }, { merge: true }); continue; }
   const v = svc(c);
   const items = (r.types || []).map(t => r.parts && r.parts[t] ? `${t}: ${r.parts[t]}` : t);
   const inner = `<table style="border-collapse:collapse;width:100%">
@@ -126,7 +126,8 @@ for (const c of cars) {
 }
 if (!FORCE) await stateRef.set({ lastRun: today, lastCount: lines.length }, { merge: true });
 if (!lines.length && FORCE) lines.push('בדיקה: ההתראות עובדות. אין כרגע שום דבר דחוף.');
-console.log(today, hour, lines);
+// היומן של GitHub Actions ציבורי (המאגר ציבורי), לכן לא כותבים בו שמות, רכבים או מיילים
+console.log(`${today} ${hour}:00 · תזכורות: ${lines.length} · מיילים לרכבים: ${perCar.length}`);
 
 for (const p of perCar) {
   const items = p.items.length ? p.items : ['בדיקה: מיילי התזכורות עובדים. אין כרגע שום דבר דחוף לרכב הזה.'];
