@@ -13,6 +13,8 @@ const firebaseConfig = {
   appId: "1:187401871001:web:e13c3933dcfe6b4cace208"
 };
 // מפתח Web Push (Cloud Messaging > Web Push certificates). ריק = התראות כבויות
+// גרסת האתר: מוצגת ליד כפתור הרענון, כדי לדעת אם עדכון עלה
+const APP_VERSION = '01.12.2026 · 4';
 const VAPID_KEY = "BKe0SfOaM1Ki-JsWMD7YIgG9cChebBKrmElA6KoEHtY9P22e3u_odMtoOCkI7hIbDkecMIFo3Zz1tG6WaQVy3RM";
 
 const app = initializeApp(firebaseConfig);
@@ -32,7 +34,7 @@ const LAST = ['שמן מנוע', 'מסנן שמן', 'מסנן אוויר', 'מס
 const ALIAS = { 'החלפת שמן': 'שמן מנוע', 'מים / נוזל קירור': 'נוזל קירור', 'בלמים': 'בלמים / רפידות' };
 const has = (r, t) => (r.types || []).some(x => (ALIAS[x] || x) === t) || (t === 'שמן מנוע' && (r.types || []).includes('טיפול תקופתי'));
 const isService = types => types.some(t => t === 'טיפול תקופתי' || t === 'שמן מנוע' || t === 'החלפת שמן');
-let user = null, cars = [], recs = [], status = 'loading', unsubs = [];
+let user = null, cars = [], recs = [], status = 'loading', unsubs = [], syncedAt = null;
 let view = (() => { try { const t = localStorage.getItem('tab'); return t ? { name: 'car', id: t } : { name: 'home' }; } catch (_) { return { name: 'home' }; } })();
 const pad = n => String(n).padStart(2, '0');
 const iso = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
@@ -124,7 +126,8 @@ function renderUser() {
   const nOn = notifState === 'on';
   u.innerHTML = `<span class="em">${esc(user.email)}</span>` +
     (status !== 'denied' ? `<button class="btn sm ${nOn ? 'on' : ''}" data-act="notif">${nOn ? 'התראות ✓' : 'התראות'}</button>` : '') +
-    `<button class="btn sm" data-act="logout">יציאה</button>`;
+    `<button class="btn sm" data-act="logout">יציאה</button>` +
+    `<div class="rf"><button class="btn sm" data-act="refresh">${'↻'} רענון</button><small>${syncedAt ? 'מעודכן ל־' + fmtD(iso(syncedAt)) + ' ' + pad(syncedAt.getHours()) + ':' + pad(syncedAt.getMinutes()) : 'מתעדכן…'} · גרסה ${APP_VERSION}</small></div>`;
 }
 function render() {
   renderUser();
@@ -165,7 +168,7 @@ function carView(c) {
   ${c.notes ? `<div class="note" style="margin-top:14px;white-space:pre-wrap">${esc(c.notes)}</div>` : ''}
   <h2>טיפול אחרון לפי סוג</h2><div class="last">${last}</div>
   <h2>היסטוריית טיפולים (${rs.length})${(() => { const t = rs.reduce((a, r) => a + (Number(r.cost) || 0), 0); return t ? ` <small style="font:400 15px Heebo;color:var(--mut)">· סה״כ הוצאות ₪${num(t)}</small>` : ''; })()}</h2>
-  <div class="hist">${rs.length ? rs.map(r => `<div class="rec"><div class="h"><span class="d">${fmtD(r.date)}</span><span class="km">${fmtK(r.km)}</span>${r.cost ? `<span class="cost">עלות ₪${num(r.cost)}</span>` : ''}</div><div class="tags">${(r.types || []).map(t => `<span class="tag">${esc(t)}${r.parts && r.parts[t] ? `: <b style="font-weight:500">${esc(r.parts[t])}</b>` : ''}</span>`).join('')}</div>${r.garage ? `<p>מוסך: ${esc(r.garage)}</p>` : ''}${r.notes ? `<p>${esc(r.notes)}</p>` : ''}${r.by ? `<p style="font-size:13px">נרשם ע״י ${esc(r.by)}</p>` : ''}<div class="acts"><button class="btn ghost" data-act="editRec" data-id="${esc(r.id)}">עריכה</button><button class="btn ghost dan" data-act="del" data-col="records" data-id="${esc(r.id)}">מחיקה</button></div></div>`).join('') : '<div class="note">עוד לא נרשמו טיפולים לרכב הזה.</div>'}</div>
+  <div class="hist">${rs.length ? rs.map(r => `<div class="rec"><div class="h"><span class="d">${fmtD(r.date)}</span><span class="km">${fmtK(r.km)}</span>${r.cost ? `<span class="cost">עלות ₪${num(r.cost)}</span>` : ''}</div><div class="tags">${(r.types || []).map(t => `<span class="tag">${esc(t)}${r.parts && r.parts[t] ? `: <b style="font-weight:500">${esc(r.parts[t])}</b>` : ''}</span>`).join('')}</div>${r.garage ? `<p>מוסך: ${esc(r.garage)}</p>` : ''}${r.notes ? `<p>${esc(r.notes)}</p>` : ''}${r.by ? `<p style="font-size:13px">נרשם ע״י ${esc(r.by)}</p>` : ''}${r.mailedAt ? `<p style="font-size:13px;color:var(--ok)">✉ נשלח במייל ב־${esc(r.mailedAt)}</p>` : r.mailPending ? `<p style="font-size:13px;color:var(--warn)">✉ ממתין לשליחה במייל (תוך כ־10 דקות)</p>` : ''}<div class="acts">${c.emails ? `<button class="btn ghost" data-act="mailRec" data-id="${esc(r.id)}">שליחה במייל</button>` : ''}<button class="btn ghost" data-act="editRec" data-id="${esc(r.id)}">עריכה</button><button class="btn ghost dan" data-act="del" data-col="records" data-id="${esc(r.id)}">מחיקה</button></div></div>`).join('') : '<div class="note">עוד לא נרשמו טיפולים לרכב הזה.</div>'}</div>
   <div class="bar" style="margin-top:30px"><button class="btn ghost dan" data-act="del" data-col="cars" data-id="${esc(c.id)}">מחיקת הרכב</button></div>`;
 }
 
@@ -208,6 +211,7 @@ function recForm(car, r) {
   <div class="w" id="partsBox"></div>
   <label class="w">פירוט / הערות<textarea name="notes">${esc(r.notes)}</textarea></label>
   <label class="ck"><input type="checkbox" name="apply" ${nw ? 'checked' : ''}> אם סומן טסט: לחדש את תוקף הטסט בשנה</label>
+  ${car.emails ? `<label class="ck"><input type="checkbox" name="mail"> לשלוח את פרטי הטיפול במייל ל־${esc(car.emails)}</label>` : ''}
   <p class="w" style="margin:0;font-size:14px;color:var(--mut)">הטיפול הבא מחושב לבד: ק״מ הטיפול האחרון (שמן מנוע / טיפול תקופתי) + ${num(car.serviceKm || 15000)} ק״מ, או ${car.serviceMonths || 12} חודשים, מה שמגיע קודם.</p>
   <div class="bar w"><button class="btn pri">שמירה</button><button type="button" class="btn" data-act="close">ביטול</button></div></form>`);
   const f = sh.querySelector('form'), box = $('#partsBox'), vals = { ...(r.parts || {}) };
@@ -291,8 +295,20 @@ async function doImport() {
   if (ok) toast(`יובאו ${d.cars.length} רכבים ו־${d.records.length} טיפולים`);
 }
 
+/* ---------- שליחת פרטי טיפול במייל ----------
+   האתר לא שולח מייל בעצמו: הוא רושם בקשה ב-outbox, והבדיקה ב-GitHub (כל 10 דקות) שולחת מהמייל של המוסך */
+async function queueMail(car, rec) {
+  if (!car.emails) { toast('לרכב הזה לא הוגדר מייל (עריכת רכב ← מיילים לתזכורות)'); return false; }
+  const ok = await safe(async () => {
+    await put('outbox', uid('m'), { kind: 'service', carId: car.id, recordId: rec.id, requestedAt: Date.now(), by: (user && (user.displayName || user.email)) || '' });
+    await put('records', rec.id, { ...strip(rec), mailPending: true, mailedAt: rec.mailedAt || '' });
+  });
+  if (ok) toast(`יישלח ל־${car.emails} תוך כ־10 דקות`);
+  return ok;
+}
+
 /* ---------- הגדרות התראות ---------- */
-const DEF = { test: [30, 7, 1], insurance: [30, 7, 1], service: [14, 3], km: 1000, hour: 9, overdue: true };
+const DEF = { test: [30, 7, 1], insurance: [30, 7, 1], service: [14, 3], km: 1000, hour: 9, overdue: true, mailTest: true, mailInsurance: true, mailService: true };
 let nset = { ...DEF };
 const LEADS = [[60, 'חודשיים'], [30, 'חודש'], [21, '3 שבועות'], [14, 'שבועיים'], [7, 'שבוע'], [3, '3 ימים'], [2, 'יומיים'], [1, 'יום לפני'], [0, 'ביום עצמו']];
 function notifForm() {
@@ -307,6 +323,9 @@ function notifForm() {
   <label>שעת שליחה<select name="hour">${Array.from({ length: 16 }, (_, i) => i + 6).map(h => `<option value="${h}" ${Number(nset.hour) === h ? 'selected' : ''}>${pad(h)}:00</option>`).join('')}</select></label>
   <label class="ck"><input type="checkbox" name="overdue" ${nset.overdue ? 'checked' : ''}> אם המועד עבר, להזכיר פעם בשבוע עד שמעדכנים</label>
   <p class="w" style="margin:0;font-size:14px;color:var(--mut)">תזכורת לפי ק״מ נשלחת פעם בשבוע (ביום ראשון) כל עוד נשארו פחות ק״מ ממה שהגדרתם. 0 = בלי תזכורת לפי ק״מ.</p>
+  <div class="w" style="border-top:1px solid var(--line);padding-top:12px"><div style="font-weight:700;margin-bottom:4px">תזכורות במייל</div>
+  <p style="margin:0 0 8px;font-size:14px;color:var(--mut)">נשלחות לכתובות שמוגדרות בכל רכב (עריכת רכב ← מיילים לתזכורות), באותם מועדים שלמעלה. כל אחד מקבל רק על הרכב שלו.</p>
+  <div class="chips"><label class="chip"><input type="checkbox" name="mailTest" ${nset.mailTest ? 'checked' : ''}><span>טסט</span></label><label class="chip"><input type="checkbox" name="mailInsurance" ${nset.mailInsurance ? 'checked' : ''}><span>ביטוח</span></label><label class="chip"><input type="checkbox" name="mailService" ${nset.mailService ? 'checked' : ''}><span>טיפול</span></label></div></div>
   <div class="bar w"><button class="btn pri">שמירה</button><button type="button" class="btn" data-act="close">סגירה</button></div></form>`);
 }
 
@@ -319,9 +338,17 @@ document.addEventListener('click', async e => {
     catch (err) { if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment') await signInWithRedirect(auth, p); else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') toast('ההתחברות נכשלה: ' + err.code); }
   }
   else if (a === 'logout') { await signOut(auth); }
+  else if (a === 'refresh') {
+    b.disabled = true; b.textContent = 'מרענן…';
+    // מוריד מחדש את קבצי האתר (בלי מטמון), ואז טוען את הדף מחדש עם הגרסה והנתונים העדכניים
+    try { await Promise.all(['./', 'index.html', 'app.js', 'style.css'].map(u => fetch(u, { cache: 'reload' }))); } catch (_) { }
+    try { const regs = await navigator.serviceWorker?.getRegistrations?.(); regs && await Promise.all(regs.map(r => r.update())); } catch (_) { }
+    location.reload();
+  }
   else if (a === 'notif') notifForm();
   else if (a === 'enableNotif') enableNotif();
   else if (a === 'doImport') doImport();
+  else if (a === 'mailRec') { const c = cars.find(x => x.id === view.id), r = recs.find(x => x.id === b.dataset.id); if (c && r) queueMail(c, r); }
   else if (a === 'mute') { const c = cars.find(x => x.id === view.id); if (c && await safe(() => put('cars', c.id, { ...strip(c), muted: !c.muted }))) toast(c.muted ? 'ההתראות לרכב הודלקו' : 'ההתראות לרכב כובו'); }
   else if (a === 'newCar') carForm();
   else if (a === 'close') close();
@@ -345,7 +372,7 @@ document.addEventListener('submit', async e => {
   const by = user && (user.displayName || user.email);
   if (f.dataset.form === 'nset') {
     const L = k => fd.getAll(k).map(Number).sort((a, b) => b - a);
-    const d = { test: L('test'), insurance: L('insurance'), service: L('service'), km: n('km') === '' ? 0 : n('km'), hour: Number(g('hour')), overdue: !!fd.get('overdue'), updated: Date.now() };
+    const d = { test: L('test'), insurance: L('insurance'), service: L('service'), km: n('km') === '' ? 0 : n('km'), hour: Number(g('hour')), overdue: !!fd.get('overdue'), mailTest: !!fd.get('mailTest'), mailInsurance: !!fd.get('mailInsurance'), mailService: !!fd.get('mailService'), updated: Date.now() };
     close();
     if (await safe(() => put('settings', 'notify', d))) toast('הגדרות ההתראות נשמרו');
   } else if (f.dataset.form === 'km') {
@@ -366,7 +393,7 @@ document.addEventListener('submit', async e => {
     const id = f.dataset.id || uid('r'), old = recs.find(r => r.id === id) || {};
     const parts = {}; f.querySelectorAll('input[data-part]').forEach(i => { const v = i.value.trim(); if (v && types.includes(i.dataset.part)) parts[i.dataset.part] = v; });
     const r = { ...strip(old), carId: car.id, date: g('date'), km: n('km'), types, parts, garage: g('garage'), cost: n('cost'), notes: g('notes'), by: old.by || by || '' };
-    const apply = fd.get('apply');
+    const apply = fd.get('apply'), wantMail = fd.get('mail');
     close();
     if (await safe(async () => {
       await put('records', id, r);
@@ -377,7 +404,7 @@ document.addEventListener('submit', async e => {
       }
       if (isService(types) && car.nextSetAt) { u.nextSetAt = ''; ch = true; }
       if (ch) await put('cars', car.id, u);
-    })) toast('הטיפול נשמר');
+    })) { toast('הטיפול נשמר'); if (wantMail) await queueMail(car, { ...r, id }); }
   }
   if (btn) btn.disabled = false;
 });
@@ -391,7 +418,7 @@ function subscribe() {
   const onErr = e => { clearTimeout(slow); console.error(e); status = e.code === 'permission-denied' ? 'denied' : 'ready'; if (status !== 'denied') toast('בעיה בטעינת הנתונים'); render(); };
   const sub = (col, set, bit) => onSnapshot(collection(fs, col), { includeMetadataChanges: true }, s => {
     set(s.docs.map(d => ({ ...d.data(), id: d.id })));
-    if (!s.metadata.fromCache) { got |= bit; if (got === 3) { clearTimeout(slow); status = 'ready'; } }
+    if (!s.metadata.fromCache) { syncedAt = new Date(); got |= bit; if (got === 3) { clearTimeout(slow); status = 'ready'; } }
     else if (s.size && status === 'loading') status = 'ready';
     render();
   }, onErr);

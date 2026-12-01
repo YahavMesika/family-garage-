@@ -121,3 +121,7 @@ textarea{min-height:70px;resize:vertical}
 .tab[aria-selected=true]{background:#fff;color:#0a4aa6}
 @media(min-width:900px){.tabs{position:sticky;top:0}}
 .al .when{white-space:normal;text-align:end;max-width:46%;font-size:15px}
+
+.rf{display:grid;justify-items:center;gap:2px}
+.rf small{font-size:11px;opacity:.8;white-space:nowrap}
+.ubar{align-items:flex-start}
