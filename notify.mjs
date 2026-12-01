@@ -14,7 +14,6 @@ const S = { ...DEF, ...(sdoc.exists ? sdoc.data() : {}) };
 const now = new Date();
 const today = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }); // YYYY-MM-DD
 const hour = Number(now.toLocaleString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' }));
-const weekday = new Date(today + 'T12:00:00Z').getUTCDay(); // 0 = ראשון
 const days = d => d ? Math.round((Date.parse(d + 'T12:00:00Z') - Date.parse(today + 'T12:00:00Z')) / 864e5) : null;
 const num = n => Number(n).toLocaleString('he-IL');
 const fmtD = d => d ? d.split('-').reverse().join('/') : '';
@@ -89,13 +88,17 @@ for (const o of outbox.docs) {
   else if (await mailer() === false) { /* אין הגדרות מייל: משאירים בתור עד שיוגדר */ }
 }
 
-/* ---------- 2) תזכורות יומיות ---------- */
+/* ---------- 2) תזכורות ----------
+   טסט / ביטוח / טיפול לפי תאריך: פעם ביום, בהרצה הראשונה אחרי השעה שנבחרה.
+   טיפול לפי ק״מ: מיד כשהרכב עובר את הסף (בין השעה שנבחרה ל-22:00), ואז פעם בשבוע.
+   מה שכבר נשלח נשמר ב-settings/state, כך שאם GitHub דילג על הרצה התזכורת תצא בהרצה הבאה ולא תלך לאיבוד. */
 const stateRef = db.doc('settings/state');
 const state = (await stateRef.get()).data() || {};
-if (!FORCE) {
-  if (state.lastRun === today) { console.log('התזכורות היומיות כבר נשלחו היום'); process.exit(0); }
-  if (hour < Number(S.hour)) { console.log(`עוד לא ${S.hour}:00 (עכשיו ${hour})`); process.exit(0); }
-}
+const sent = { ...(state.sent || {}) };
+const daily = FORCE || (state.lastRun !== today && hour >= Number(S.hour));
+const kmWindow = FORCE || (hour >= Number(S.hour) && hour < 22);
+if (!daily && !kmWindow) { console.log(`מחוץ לשעות השליחה (עכשיו ${hour}:00)`); process.exit(0); }
+const week = Math.floor(Date.parse(today + 'T12:00:00Z') / (7 * 864e5));
 
 const lines = [];
 const perCar = []; // לכל רכב: התזכורות שלו, בשביל המיילים
@@ -104,19 +107,24 @@ for (const c of cars) {
   const name = carName(c);
   const mine = [];
   const add = (kind, t) => { lines.push(`${name}: ${t}`); mine.push({ kind, t }); };
+  const once = key => { if (FORCE) return true; if (sent[key]) return false; sent[key] = today; return true; };
   const check = (kind, label, date, leads) => {
+    if (!daily) return;
     const d = days(date);
     if (d == null) return;
-    const hit = (leads || []).map(Number).includes(d) || (S.overdue && d < 0 && -d % 7 === 0);
+    let hit = false;
+    const reached = (leads || []).map(Number).filter(l => d <= l && d >= 0);
+    if (reached.length) hit = once(`${c.id}|${kind}|${date}|${Math.min(...reached)}`);   // התזכורת הקרובה ביותר שהגיע זמנה
+    else if (S.overdue && d < 0) hit = once(`${c.id}|${kind}|${date}|late${Math.floor(-d / 7)}`); // אחרי שעבר: פעם בשבוע
     if (hit || (FORCE && d <= 30)) add(kind, `${label} ${when(d)}${d >= 0 ? ` (${fmtD(date)})` : ''}`);
   };
   check('test', 'טסט', c.testDate, S.test);
   check('insurance', 'ביטוח', c.insuranceDate, S.insurance);
   const v = svc(c);
   check('service', 'טיפול', v.nextDate, S.service);
-  if (Number(S.km) > 0 && v.nextKm && v.cur) {
+  if (kmWindow && Number(S.km) > 0 && v.nextKm && v.cur) {
     const left = v.nextKm - v.cur;
-    if (left <= Number(S.km) && (weekday === 0 || FORCE))
+    if (left <= Number(S.km) && once(`${c.id}|km|${v.nextKm}|${left <= 0 ? 'over' : 'near'}|w${week}`))
       add('service', left <= 0 ? `עבר את הטיפול ב-${num(-left)} ק״מ` : `עוד ${num(left)} ק״מ לטיפול (ב-${num(v.nextKm)} ק״מ)`);
   }
   const allow = { test: S.mailTest, insurance: S.mailInsurance, service: S.mailService };
@@ -124,10 +132,14 @@ for (const c of cars) {
   const to = emailsOf(c);
   if (to.length && (forMail.length || FORCE)) perCar.push({ c, to, items: forMail });
 }
-if (!FORCE) await stateRef.set({ lastRun: today, lastCount: lines.length }, { merge: true });
+if (!FORCE && (daily || lines.length)) {
+  // ניקוי רישומים ישנים (מעל 400 יום)
+  for (const [k, d] of Object.entries(sent)) if (days(d) < -400) delete sent[k];
+  await stateRef.set({ lastRun: daily ? today : (state.lastRun || ''), lastCount: lines.length, sent });
+}
 if (!lines.length && FORCE) lines.push('בדיקה: ההתראות עובדות. אין כרגע שום דבר דחוף.');
 // היומן של GitHub Actions ציבורי (המאגר ציבורי), לכן לא כותבים בו שמות, רכבים או מיילים
-console.log(`${today} ${hour}:00 · תזכורות: ${lines.length} · מיילים לרכבים: ${perCar.length}`);
+console.log(`${today} ${hour}:00 · יומי: ${daily ? 'כן' : 'לא'} · תזכורות: ${lines.length} · מיילים לרכבים: ${perCar.length}`);
 
 for (const p of perCar) {
   const items = p.items.length ? p.items : ['בדיקה: מיילי התזכורות עובדים. אין כרגע שום דבר דחוף לרכב הזה.'];
